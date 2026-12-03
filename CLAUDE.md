@@ -15,8 +15,30 @@ later. Every match has a permanent public URL with hand histories, a
 provably fair shuffle and preflop accuracy scoring.
 
 ## Run
-systemd unit `opentable`, port 8130, `node release/server/index.js`. nginx
-vhost proxies `/` and upgrades `/ws`.
+Host: **h2** (94.130.130.190) since 2026-12-03, moved off h because h's disk
+was full. The checkout is `/data/poker/gp-poker` (with `/home/gabriel/gp-poker`
+and `/home/gabriel/opentable` as symlinks to it), so do all work and deploys on
+h2. systemd unit `opentable`, port 8130, `node release/server/index.js` (Node
+22 from `/opt/node-v22.22.2-linux-x64`, linked into `/usr/bin` and
+`/usr/local/bin`). Postgres 16 is the host cluster on h2 (`postgresql@16-main`,
+data in `/data/postgresql/16/main`, database and role `opentable`). h2's nginx
+vhosts (`/etc/nginx/sites-available/everyonepoker.com`, `poker.gabrielpenman.com`)
+proxy `/` and upgrade `/ws`; they listen on 443 and on 8443 with proxy_protocol.
+
+Routing: DNS still points both names at h (`edge.gabrielpenman.com`). h's
+nginx stream block (`/etc/nginx/stream-h2-forward.conf`) reads the SNI and
+`/etc/nginx/h2-forward.map` sends `everyonepoker.com`, `www.everyonepoker.com`
+and `poker.gabrielpenman.com` to h2:8443, the same path every Studio site
+takes. So h must be up for the site to be up. Pointing DNS straight at h2
+would remove that hop; nothing else needs to change for it.
+
+Rollback copy on h (kept until at least 2026-12-05): `opentable.service` and
+`opentable-backup.timer` are stopped and disabled, the `opentable` database is
+intact in h's host Postgres, and the old checkout stays at
+`/home/gabriel/gp-poker`. To roll back: on h2 `systemctl disable --now
+opentable opentable-backup.timer`, dump h2's database back into h's (h2 has
+the newer data), on h `systemctl enable --now opentable opentable-backup.timer`,
+delete the three poker lines from h's `h2-forward.map` and reload nginx.
 
 The site moved from `poker.gabrielpenman.com` to `everyonepoker.com` on
 2026-09-15. The old subdomain is now a 301 to the new one and keeps its own
@@ -25,16 +47,16 @@ vhost. Because the redirect swallows `/.well-known/acme-challenge/` and hands
 it to the app on the new domain, an HTTP-01 renewal there validates against
 the wrong host and fails. Both certs therefore renew over DNS-01
 (`authenticator = dns-cloudflare`, credentials at
-`/root/.secrets/cloudflare.ini`). If you ever rebuild either vhost with
+`/root/.secrets/cloudflare.ini`; h2 issued its own pair on 2026-12-03). If you ever rebuild either vhost with
 `certbot --nginx`, it will silently switch the authenticator back and the
 cert will expire 90 days later. Both domains are DNS-only in Cloudflare
-(grey cloud), pointed straight at h.
+(grey cloud), pointed at h, which forwards them to h2 (above).
 
 Local: Postgres on 5432 (`docker
 compose up -d db` if there is none), copy `.env.example` to `.env`, then
 `npm install && npm run dev` (builds the client, starts the server with
 tsx, serves everything on one port). Tests: `npm test` (vitest in every
-workspace). Deploy on h: `scripts/deploy.sh` (builds committed HEAD in a clean
+workspace). Deploy on h2: `scripts/deploy.sh` (builds committed HEAD in a clean
 worktree into `release/`, which the service serves via `CLIENT_DIST`;
 never deploy the working tree, agents build in it while the site is live).
 Schema in `server/db/schema.sql` is applied idempotently at start.
@@ -56,7 +78,8 @@ Backups: `ops/opentable-backup.timer` runs `scripts/backup.sh` daily at
 `/home/gabriel/backups/opentable/`. Older dumps move to
 `r2:gabriel/h-archive/home/gabriel/backups/opentable/` once R2 has the same
 md5, leaving a `.ON-R2.txt` note with the restore command (fourteen local dumps
-filled h on 2026-10-31). `scripts/restore.sh <dump> <database>`
+filled h on 2026-10-31). On h2 that directory is a symlink to
+`/data/poker/backups/opentable`; the R2 prefix kept its old `h-archive` name. `scripts/restore.sh <dump> <database>`
 puts one back, and refuses the live database without `--force`. The unit
 files live in `ops/`; see `ops/CLAUDE.md` for how they are installed and
 `scripts/CLAUDE.md` for what each script is careful about.

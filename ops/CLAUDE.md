@@ -1,7 +1,7 @@
 # ops
 
 The systemd units for EveryonePoker, tracked here and copied to
-`/etc/systemd/system/` on h. The repo is the source; the installed copies are
+`/etc/systemd/system/` on h2 (on h until 2026-12-03). The repo is the source; the installed copies are
 disposable, so a unit edited only in `/etc` will be silently reverted by the
 next install.
 
@@ -9,15 +9,19 @@ next install.
 ```
 cp ops/*.service ops/*.timer /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable opentable
 systemctl enable --now opentable-backup.timer
 ```
+The backup unit's alert hooks are a host drop-in, not part of the repo copy:
+`/etc/systemd/system/opentable-backup.service.d/alert.conf` sets
+`OnFailure=g-alert@%n.service` and `OnSuccess=g-alert-clear@%n.service`.
 `daemon-reload` picks up a changed `opentable.service` for the *next* start.
 It does not restart a running service, and neither should you by hand: the
 new unit takes effect when `scripts/deploy.sh` restarts it.
 
 ## The units
 - `opentable.service`: the site. `Restart=always`: an external SIGTERM
-  (earlyoom, which runs on h and kills the biggest process under 6% free
+  (earlyoom, which ran on h and kills the biggest process under 6% free
   memory) ends in `server/src/index.ts`'s clean shutdown path, exit 0, and
   `on-failure` left the site down for eight hours on 2026-09-24 because of it.
   `systemctl stop` is never restarted whatever `Restart=` says. No

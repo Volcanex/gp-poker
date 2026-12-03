@@ -1,6 +1,6 @@
 # scripts
 
-Ops scripts run on h as root. The systemd units that call them live in `ops/`.
+Ops scripts run on h2 as root (on h until 2026-12-03). The systemd units that call them live in `ops/`.
 
 - `deploy.sh`: build committed HEAD into `release/`, restart, then poll
   `/health` for 20s. Fails loudly rather than rolling back: the release is
