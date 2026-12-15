@@ -4,5 +4,8 @@ version = "0.1.0"
 description = "EveryonePoker: free ranked heads-up no-limit hold'em, Lichess-style (everyonepoker.com)"
 
 [tool.gcore]
-design = "g-system@1.1.0"
+kind = "app"
+instance = "gp-core"
+libs = []
+design = "g-design@1.6.0"
 depends = []
