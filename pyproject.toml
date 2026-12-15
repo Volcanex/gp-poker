@@ -7,5 +7,5 @@ description = "EveryonePoker: free ranked heads-up no-limit hold'em, Lichess-sty
 kind = "app"
 instance = "gp-core"
 libs = []
-design = "g-design@1.6.0"
+design = "g-design@1.10.0"
 depends = []

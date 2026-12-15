@@ -1,4 +1,4 @@
-/* g-design@1.6.0, vendored, do not edit. Update: node scripts/vendor.mjs from the g-design repo. */
+/* g-design@1.10.0, vendored, do not edit. Update: node scripts/vendor.mjs from the g-design repo. */
 /* g-icons: generated from packages/g-icons/icons/*.svg. Do not edit. */
 (() => {
   const g = (window.g = window.g || {});
@@ -40,7 +40,10 @@
   };
   try {
     const t = localStorage.getItem("g-theme");
-    if (t && t !== "dark") document.documentElement.setAttribute("data-theme", t);
+    /* a saved choice beats the page default either way: a page whose html says
+       data-theme="light" must still open dark for a reader who picked dark */
+    if (t === "dark") document.documentElement.removeAttribute("data-theme");
+    else if (t) document.documentElement.setAttribute("data-theme", t);
     if (localStorage.getItem("g-density") === "compact")
       document.documentElement.setAttribute("data-density", "compact");
   } catch {}
@@ -78,6 +81,20 @@
     .replace(/[*`]/g, "")                                /* opener left by a cut */
     .replace(/\s+/g, " ")
     .trim();
+
+  /* ---- tidy: brain and manifest text made fit for display ------------------
+     The two glyphs g-design bans in interface copy reach the screen inside
+     data (note titles, manifest descriptions, agent cards). tidy swaps them at
+     the boundary: an em dash or a spaced en dash becomes a comma, a middle dot
+     a comma. Display only, the source is never rewritten. Line breaks survive
+     (use g.plain first for markdown), and an unspaced en dash (12–18 Oct) is a
+     range and stays. */
+  g.tidy = (s) => String(s ?? "")
+    .replace(/[ \t]*\u2014[ \t]*/g, ", ")
+    .replace(/[ \t]+\u2013[ \t]+/g, ", ")
+    .replace(/[ \t]*\u00b7[ \t]*/g, ", ")
+    .replace(/,[ \t]*(,[ \t]*)+/g, ", ")
+    .replace(/^[ \t]*,[ \t]*|[ \t]*,[ \t]*$/gm, "");
 
   /* ---- tooltip with delay grouping -------------------------------------
      300ms warm-up before the first tooltip; once one is visible (or was
@@ -269,6 +286,9 @@
     el.sticky = opts.kind === "loading" || opts.sticky;
     toaster.append(el);
     toasts.unshift(el);
+    /* read the style once so the masked start state is computed before it is
+       lifted; without the read the toast lands in one frame */
+    void getComputedStyle(el).clipPath;
     requestAnimationFrame(() => { el.removeAttribute("data-entering"); restack(); });
     if (!el.sticky) el.timer = setTimeout(() => dismiss(el), opts.duration || 4000);
     return {
@@ -300,10 +320,15 @@
     const i = toasts.indexOf(el);
     if (i < 0) return;
     toasts.splice(i, 1);
-    el.style.translate = ""; el.style.scale = "";
+    el.style.translate = ""; el.style.scale = ""; el.style.opacity = "";
     el.setAttribute("data-leaving", "");
-    el.addEventListener("transitionend", () => el.remove(), { once: true });
-    setTimeout(() => el.remove(), 400);
+    /* go when the last running transition on the toast itself ends; the
+       timeout outlasts the longest motion token (825ms) in case none run */
+    const gone = () => el.remove();
+    el.addEventListener("transitionend", (e) => {
+      if (e.target === el && !el.getAnimations().some((a) => a.playState === "running")) gone();
+    });
+    setTimeout(gone, 900);
     restack();
   }
 
@@ -498,32 +523,67 @@
 
   /* One swell: the pill resizes to its new label while colours crossfade and
      the text types through a blur; once settled, the pill blinks three times.
-     Width is measured in px at both ends so the transition has real numbers. */
+     Width is measured in px at both ends so the transition has real numbers.
+
+     A page sets dozens of badges at once (System sets 74 on load), so nothing
+     here reads layout per call: a badge's first value lands without a swell
+     (it is arriving, not changing), its width is read later with every other
+     badge's in one batch, and a change reads and writes all pending badges in
+     two layout passes per frame, not two per badge. The label and kind change
+     at once, so a caller reading the badge straight after sees the new one. */
+  const swells = new Set(), measures = new Set();
+  let swellQueued = false;
+  function queueSwell() {
+    if (swellQueued) return;
+    swellQueued = true;
+    queueMicrotask(() => {
+      swellQueued = false;
+      const items = [...swells].filter((el) => el.isConnected);
+      const sized = [...measures].filter((el) => el.isConnected && !swells.has(el));
+      swells.clear(); measures.clear();
+      items.forEach((el) => { el.style.width = ""; });
+      const tos = items.map((el) => el.getBoundingClientRect().width);   // one layout
+      sized.forEach((el) => { el._gWidth = el.getBoundingClientRect().width; });
+      if (!items.length) return;
+      items.forEach((el) => {
+        el.style.width = el._gFrom + "px";
+        el.removeAttribute("data-flash");
+        el.classList.remove("g-label-bridge");
+      });
+      void document.body.offsetWidth;   /* one restart for every animation */
+      items.forEach((el, i) => {
+        el._gWidth = tos[i];
+        el.style.width = tos[i] + "px";
+        el.setAttribute("data-flash", "");
+        if (el._gBridge) el.classList.add("g-label-bridge");
+        clearTimeout(el._swell);
+        el._swell = setTimeout(() => { el.style.width = ""; el.classList.remove("g-swelling"); el._gWidth = el.getBoundingClientRect().width; }, 700);
+      });
+    });
+  }
   g.status = (el, { kind, label }) => {
     const nextClass = "badge" + (kind ? " badge-" + kind : "");
     const sameClass = el.className.replace(/\s*g-swelling\s*/, " ").trim() === nextClass;
     const sameText = label == null || el.textContent === label;
     if (sameClass && sameText) return;
+    const first = !el._gStatus;
+    el._gStatus = true;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce || !el.isConnected) {
+    if (first || reduce || !el.isConnected) {
       el.className = nextClass;
       if (label != null) el.textContent = label;
+      if (el.isConnected) { measures.add(el); queueSwell(); }
       return;
     }
-    const from = el.getBoundingClientRect().width;
+    if (!swells.has(el)) {
+      // the width it shows now: known from the last batch, else read once
+      el._gFrom = el._gWidth != null ? el._gWidth : el.getBoundingClientRect().width;
+    }
     el.className = nextClass + " g-swelling";
     if (label != null) el.textContent = label;
-    el.style.width = "";
-    const to = el.getBoundingClientRect().width;
-    el.style.width = from + "px";
-    void el.offsetWidth;
-    el.style.width = to + "px";
-    el.removeAttribute("data-flash");
-    void el.offsetWidth; /* restart the animation */
-    el.setAttribute("data-flash", "");
-    if (label != null && !sameText) bridgeLabel(el);
-    clearTimeout(el._swell);
-    el._swell = setTimeout(() => { el.style.width = ""; el.classList.remove("g-swelling"); }, 700);
+    el._gBridge = label != null && !sameText;
+    swells.add(el);
+    queueSwell();
   };
 
   /* ---- confirm button: tick draws in on click --------------------------- */
@@ -660,7 +720,7 @@
     root.querySelectorAll(".send-btn").forEach(initSend);
     root.querySelectorAll(".dl-btn").forEach(initDownload);
     root.querySelectorAll(".spin-btn").forEach(initSpin);
-    root.querySelectorAll("dialog.cmdk").forEach(initCmdk);
+    root.querySelectorAll("dialog.cmdk:not([data-palette])").forEach(initCmdk);  // the kit's Go palette (rail.js) wires itself
     root.querySelectorAll("dialog.dlg").forEach(initDialog);
   }
   g.init = init;

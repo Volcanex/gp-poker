@@ -1,4 +1,4 @@
-/* g-design@1.6.0, vendored, do not edit. Update: node scripts/vendor.mjs from the g-design repo. */
+/* g-design@1.10.0, vendored, do not edit. Update: node scripts/vendor.mjs from the g-design repo. */
 /* g-tokens: generated from @radix-ui/colors by scripts/build-tokens.mjs. Do not edit. */
 
 /* Dark is the default, unconditionally. data-theme="light" opts a tree out;
@@ -235,9 +235,11 @@
   --font-size-body: 14px;
   --row-h: var(--h-4);
 
-  /* ---- motion: two curves, four durations, three springs ---- */
+  /* ---- motion: three curves, four durations, three springs ---- */
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  /* for exits: a spring leaves at full speed and reads as a cut, this ramps up and down */
+  --ease-in-out: cubic-bezier(0.45, 0, 0.4, 1);
   --dur-fast: 100ms;
   --dur-base: 140ms;
   --dur-slow: 200ms;
@@ -803,6 +805,10 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+/* The page's own background, so overscroll and an app shell's web view (which paints from the
+   page) never flash white around it. */
+html { background: var(--bg); }
+
 /* components set their own display, which would otherwise beat the UA's
    [hidden] rule; the hidden attribute must always win */
 [hidden] { display: none !important; }
@@ -1172,6 +1178,13 @@ a:hover { text-decoration-color: currentColor; }
 
 /* ---------------------------------------------------------------- overlays */
 
+/* Dialogs and toasts reveal behind a moving mask, never a fade: the clip
+   edge is the effect and the panel's opacity is never animated. The clip
+   reaches 64px past the box at rest so the shadow is not cut. A dialog
+   unrolls from its top edge on the sheet spring (500ms perceived) and rolls
+   back up on --ease-in-out over 330ms (a spring would leave at full speed and
+   read as a cut); its content stays rendered
+   until that exit ends (the kit's Dialog keeps it, onExited says when). */
 dialog.dlg {
   width: min(440px, calc(100vw - 32px));
   padding: 0;
@@ -1180,26 +1193,40 @@ dialog.dlg {
   background: var(--overlay-bg);
   color: var(--text-primary);
   box-shadow: var(--overlay-shadow);
-  opacity: 0;
+  /* the :modal geometry, stated so it holds through the exit after close() */
+  position: fixed; inset: 0; margin: auto;
+  max-width: calc(100% - 2em - 6px); max-height: calc(100% - 2em - 6px);
+  overflow: auto;
+  clip-path: inset(-64px -64px 100% -64px);
   translate: 0 6px;
-  scale: 0.97;
   transition:
-    opacity var(--dur-slow) var(--ease-out),
-    translate var(--dur-slow) var(--ease-out),
-    scale var(--dur-slow) var(--ease-out),
-    overlay var(--dur-slow) allow-discrete,
-    display var(--dur-slow) allow-discrete;
+    clip-path var(--spring-snap-dur) var(--ease-in-out),
+    translate var(--spring-snap-dur) var(--ease-in-out),
+    overlay var(--spring-snap-dur) var(--ease-in-out) allow-discrete,
+    display var(--spring-snap-dur) var(--ease-in-out) allow-discrete;
 }
-dialog.dlg[open] { opacity: 1; translate: 0 0; scale: 1; }
+dialog.dlg[open] {
+  clip-path: inset(-64px);
+  translate: 0 0;
+  transition:
+    clip-path var(--spring-sheet-dur) var(--spring-sheet),
+    translate var(--spring-sheet-dur) var(--spring-sheet),
+    overlay var(--spring-sheet-dur) var(--ease-out) allow-discrete,
+    display var(--spring-sheet-dur) var(--ease-out) allow-discrete;
+}
 @starting-style {
-  dialog.dlg[open] { opacity: 0; translate: 0 6px; scale: 0.97; }
+  dialog.dlg[open] { clip-path: inset(-64px -64px 100% -64px); translate: 0 6px; }
 }
+/* The backdrop is a scrim, not content: its dim eases in and out. */
 dialog.dlg::backdrop {
   background: rgb(0 0 0 / 0.44);
   opacity: 0;
-  transition: opacity var(--dur-slow) var(--ease-out), overlay var(--dur-slow) allow-discrete, display var(--dur-slow) allow-discrete;
+  transition: opacity var(--spring-snap-dur) var(--ease-in-out), overlay var(--spring-snap-dur) var(--ease-in-out) allow-discrete, display var(--spring-snap-dur) var(--ease-in-out) allow-discrete;
 }
-dialog.dlg[open]::backdrop { opacity: 1; }
+dialog.dlg[open]::backdrop {
+  opacity: 1;
+  transition: opacity var(--spring-smooth-dur) var(--ease-out), overlay var(--spring-sheet-dur) var(--ease-out) allow-discrete, display var(--spring-sheet-dur) var(--ease-out) allow-discrete;
+}
 @starting-style { dialog.dlg[open]::backdrop { opacity: 0; } }
 
 .dlg-body { padding: var(--sp-4) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -1301,13 +1328,26 @@ dialog.dlg[open]::backdrop { opacity: 1; }
   background: var(--overlay-bg);
   box-shadow: var(--overlay-shadow);
   font-size: var(--font-size-ui);
+  clip-path: inset(-48px);
   transition:
+    clip-path var(--spring-smooth-dur) var(--spring-smooth),
     translate var(--spring-smooth-dur) var(--spring-smooth),
     scale var(--spring-smooth-dur) var(--spring-smooth),
     opacity var(--dur-slow) var(--ease-out);
 }
-.toast[data-entering] { translate: 0 16px; opacity: 0; }
-.toast[data-leaving] { translate: 0 8px; opacity: 0; }
+/* Enter: the mask's top edge rises from the toast's foot (300ms perceived).
+   Leave: it drops back down on the same spring, and g-ui.js removes the
+   toast only once its last transition has ended. Opacity animates only for
+   the stack's fourth and later toasts, which recede out of view. */
+.toast[data-entering] { translate: 0 16px; clip-path: inset(100% -48px -48px -48px); }
+.toast[data-leaving] {
+  translate: 0 8px;
+  clip-path: inset(100% -48px -48px -48px);
+  transition:
+    clip-path var(--spring-smooth-dur) var(--spring-smooth),
+    translate var(--spring-smooth-dur) var(--spring-smooth),
+    scale var(--spring-smooth-dur) var(--spring-smooth);
+}
 /* Icons sit on the title's first line: a 15px glyph centred in the title's
    20px line-box, so the spinner and the status glyphs share one vertical. */
 .toast > svg, .toast > .spinner { width: 15px; height: 15px; flex: none; margin-top: 2.5px; }
@@ -1326,10 +1366,15 @@ dialog.dlg[open]::backdrop { opacity: 1; }
 .tabs {
   position: relative;
   display: flex; gap: 2px;
-  border-bottom: 1px solid var(--border-subtle);
+  /* The rule is an inset shadow, not a border, so the scroll clip below keeps the
+     indicator that sits on it. */
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+  /* More tabs than the width scroll sideways inside the strip, never the page. */
+  max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 .tab {
-  position: relative;
+  position: relative; flex: none; white-space: nowrap;
   height: var(--h-3); padding: 0 var(--sp-3);
   border: none; background: none;
   color: var(--text-secondary);
@@ -1345,7 +1390,7 @@ dialog.dlg[open]::backdrop { opacity: 1; }
 .tab[aria-selected="true"] { color: var(--text-primary); }
 .tab-indicator {
   position: absolute;
-  bottom: -1px; left: 0;
+  bottom: 0; left: 0;
   height: 2px; width: 0;
   background: var(--text-primary);
   transition: translate var(--dur-slow) var(--ease-out), width var(--dur-slow) var(--ease-out);
@@ -1678,7 +1723,8 @@ dialog.cmdk {
   pointer-events: none;
   transition: opacity var(--dur-slow) var(--ease-out);
 }
-[data-nav-open] .g-scrim { opacity: 1; pointer-events: auto; }
+/* Child selectors: a shell inside another (Studio inside Command) opens only its own sheet. */
+.g-shell[data-nav-open] > .g-scrim { opacity: 1; pointer-events: auto; }
 @media (max-width: 720px) {
   .g-shell { grid-template-columns: 1fr; }
   .g-shell > aside {
@@ -1690,8 +1736,7 @@ dialog.cmdk {
   }
   /* the scrim separates the sheet; a shadow here trips a software-raster
      compositing bug that washes the whole layer light */
-  [data-nav-open].g-shell > aside,
-  [data-nav-open] .g-shell > aside { translate: 0 0; border-right-color: var(--border); }
+  .g-shell[data-nav-open] > aside { translate: 0 0; border-right-color: var(--border); }
   .g-nav-toggle { display: inline-flex; }
 }
 
@@ -1795,8 +1840,11 @@ dialog.cmdk {
 
 /* Reduced motion: feedback stays, movement goes. Crossfades, not nothing. */
 @media (prefers-reduced-motion: reduce) {
+  /* A loop runs once: cut to 1 ms and left infinite, it lands on a random phase every frame, which is how the
+     spinner strobed (g-levels subframe-loop, 2026-11-24). With no fill it then rests in its own style. */
   *, *::before, *::after {
     animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
   }
   .enter > * { animation: g-fade 1ms backwards; }
@@ -1805,6 +1853,10 @@ dialog.cmdk {
     transition-property: opacity, overlay, display !important;
     transition-duration: var(--dur-base) !important;
   }
+  /* The masks go too: dialogs and toasts crossfade instead. */
+  dialog.dlg, .toast { clip-path: none !important; }
+  dialog.dlg:not([open]), .toast[data-entering], .toast[data-leaving] { opacity: 0; }
+  @starting-style { dialog.dlg[open] { opacity: 0; } }
   .skeleton::after { animation: none; }
   .dl-btn [data-part="arrow"], .dl-btn [data-part="tray"],
   [data-ring] .gi-bell [data-part] { animation: none !important; }
@@ -2081,7 +2133,10 @@ dialog.cmdk {
    nothing but its thumb and its keyboard. */
 .g-slider {
   position: relative;
-  display: block;
+  /* flow-root, not block: the coarse-pointer hit area uses negative margins,
+     which would otherwise collapse through the wrapper, grow it to the hit
+     height and leave the rail at its foot, below the thumb */
+  display: flow-root;
 }
 .g-slider[data-output] { padding-top: 18px; }
 
@@ -2305,11 +2360,14 @@ dialog.cmdk {
 /* ---------------------------------------------------------------- adaptation */
 
 /* 44px hit area on coarse pointers; the negative margins keep the wrapper
-   16px tall, so the rail and thumb do not move. */
+   16px tall, so the rail and thumb do not move. Size it with --slider-hit
+   (e.g. var(--h-4)), not height: the margins and the thumb drop are derived
+   from it, so a 40px target still centres its thumb on the rail. */
 @media (pointer: coarse) {
-  .g-slider input[type="range"] { height: 44px; margin: -14px 0; }
-  .g-slider input[type="range"]::-webkit-slider-runnable-track { height: 44px; }
-  .g-slider input[type="range"]::-webkit-slider-thumb { margin-top: 14px; }
+  .g-slider { --slider-hit: 44px; }
+  .g-slider input[type="range"] { height: var(--slider-hit); margin: calc((16px - var(--slider-hit)) / 2) 0; }
+  .g-slider input[type="range"]::-webkit-slider-runnable-track { height: var(--slider-hit); }
+  .g-slider input[type="range"]::-webkit-slider-thumb { margin-top: calc((var(--slider-hit) - 16px) / 2); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2381,6 +2439,102 @@ dialog.cmdk {
 }
 .menu-item:disabled { color: var(--text-placeholder); cursor: default; }
 .menu-item:disabled:hover { background: none; }
+
+/* ---------------------------------------------------------------- native: the phone layer */
+
+/* What makes a g web app feel like an app on a phone rather than a web page. Two scopes:
+
+   1. A touch phone (max-width 720px, coarse pointer), in Safari or in a shell: the browser's
+      own web-page habits go. No grey tap flash, no 300ms double-tap wait, no long-press
+      callout or text selection on chrome, no zoom when a field takes focus (iOS zooms under
+      16px), no hover state left stuck on whatever was tapped, an immediate pressed state, and
+      the page itself does not rubber-band (its content scroller still does).
+
+   2. Inside an iPhone shell (html[data-gshell], set by the shell's bridge) at phone width, the
+      look moves to iOS's: filled grouped surfaces instead of outlined cards, 15px controls and
+      17px body text, semibold titles, filled secondary controls and taller controls. It is done
+      by re-pointing tokens wherever a token carries it, so every component and every app that
+      vendors g.css follows the web as it changes; only what no token reaches is a rule here.
+      The kit (g-ui-preact kit.css, "native") adds the dock's and the top bar's material.
+
+   Desktop and any pointer that hovers are untouched. */
+
+@media (max-width: 720px) and (pointer: coarse) {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+  body { overscroll-behavior: none; }
+  a, button, summary, label, select, input, textarea, [role="button"], [role="option"], [role="tab"] { touch-action: manipulation; }
+  :is(.btn, .menu-item, .nav-item, .tab, .badge, .cmdk-group, .topbar, .g-status, [role="tab"], [role="button"]) {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  /* iOS zooms the page into a field whose text is under 16px. */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]),
+  textarea, select { font-size: max(16px, 1em); }
+
+  /* A tap leaves :hover on what was tapped. Undo the hover looks that would stick, and give
+     the press itself an immediate state: no transition on the way in. */
+  .btn:hover:not(:disabled) { transform: none; }
+  .btn-secondary:hover:not(:disabled), .btn-tertiary:hover:not(:disabled) { background: var(--_fill); border-color: var(--_edge); }
+  .btn-tertiary:hover:not(:disabled) { color: var(--_fg); }
+  .menu-item:hover:not([data-highlighted]), .nav-item:hover:not([aria-current]) { background: none; }
+  .btn:active:not(:disabled) { transform: scale(0.97); transition-duration: 0s; }
+  :is(.btn-secondary, .btn-tertiary):active:not(:disabled) { background: var(--fill-active); }
+  :is(.menu-item, .nav-item, a.list-item, a.card, .tab):active { background: var(--fill-active); transition-duration: 0s; }
+
+  /* Page loads on a phone are tab switches, not documents arriving: the next page replaces
+     this one at once (view transitions still hold the old paint until it is ready, so there
+     is no blank frame), and content does not stagger in. */
+  /* Every control already answers a 44px touch here (g-ui.css, coarse pointer); a segmented
+     option gets the same, upward and downward, since its siblings abut it. */
+  .g-segmented > label::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
+
+  ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+  .enter > * { animation: none; }
+}
+
+@media (max-width: 720px) {
+  :root[data-gshell], :root[data-gshell] [data-theme] {
+    /* iOS sizes: 17px body, 15px controls and rows, controls a step taller. Every control
+       already answers a 44px touch on a coarse pointer (g-ui.css, its hit area). */
+    --font-size-body: 17px;
+    --font-size-ui: 15px;
+    --h-control: var(--h-4);
+    --h-control-sm: var(--h-3);
+    --h-control-lg: var(--h-5);
+    --pad-control-x: var(--sp-4);
+    /* Grouped, filled surfaces instead of outlined cards: the card is set off by its fill. */
+    --card-border: transparent;
+    --card-highlight: none;
+    --card-bg: color-mix(in oklab, var(--surface-2), var(--text-primary) 5%);
+    --well-border: transparent;
+  }
+  /* Light: a grey page under white groups, as iOS's grouped lists. */
+  :root[data-gshell][data-theme="light"], :root[data-gshell] [data-theme="light"] {
+    --surface-1: color-mix(in oklab, var(--slate-2), var(--slate-12) 5%);
+    --card-bg: var(--slate-1);
+  }
+  @media (prefers-color-scheme: light) {
+    :root[data-gshell][data-theme="system"], :root[data-gshell] [data-theme="system"] {
+      --surface-1: color-mix(in oklab, var(--slate-2), var(--slate-12) 5%);
+      --card-bg: var(--slate-1);
+    }
+  }
+
+  :root[data-gshell] body { line-height: var(--lh-3); }
+  /* Semibold titles and headings, as iOS sets them. */
+  :root[data-gshell] :is(h1, h2, h3, .card-title, .dlg-title, .e-title) { font-weight: 600; }
+  /* Secondary controls are filled, not outlined: a quiet tinted fill like an iOS gray button. */
+  :root[data-gshell] .btn-secondary, :root[data-gshell] .btn-tertiary { --_fill: var(--fill-hover); --_edge: transparent; }
+  :root[data-gshell] .btn { font-weight: 500; }
+  :root[data-gshell] .btn-primary { font-weight: 600; }
+  :root[data-gshell] .menu-item { height: 44px; }
+  /* Segmented options at the control height, like iOS's segmented control. */
+  :root[data-gshell] .g-segmented > label { height: calc(var(--h-control-sm) - 6px); padding: 0 var(--sp-3); font-size: 13px; }
+}
 
 /* g-pane-stack: an inspector column of titled sections. Each .g-pane is a
    title button plus a body; the title's aria-expanded is the state and the
@@ -2884,6 +3038,9 @@ dialog.cmdk {
      touch custom properties, so the token block above survives it. */
   all: initial;
   display: block;
+  /* Where the fixed layers under the bar start. The script overrides it
+     inline while the bar is docked (see .ga-bar). */
+  --ga-under: var(--h-2);
 
   /* @font-face is document-scoped and cannot be declared inside a shadow
      root, so these resolve to whatever the host page loaded and fall through
@@ -2904,7 +3061,11 @@ dialog.cmdk {
 
 /* Fixed, 28px, above everything the host page can draw. It covers the top
    28px of the page rather than pushing the page down: the overlay changes no
-   host layout, and "off" gives the whole strip back. */
+   host layout, and "off" gives the whole strip back.
+
+   Docked (the host named a slot with <meta name="g-admin-dock">), the bar is
+   in flow in that slot instead: the host reserves the space by having the
+   slot, and the bar is just a 28px block in it. */
 .ga-bar {
   position: fixed;
   inset: 0 0 auto 0;
@@ -2921,8 +3082,9 @@ dialog.cmdk {
   white-space: nowrap;
   overflow: hidden;
 }
-.ga-bar .ga-who { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
-.ga-bar .ga-project { color: var(--text-primary); font-weight: 500; }
+/* The identification gives way to the controls: it truncates, never runs under them. */
+.ga-bar .ga-who { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; overflow: hidden; white-space: nowrap; }
+.ga-bar .ga-project { color: var(--text-primary); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .ga-bar .ga-page { font-family: var(--font-mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .ga-bar .ga-spacer { flex: 1; }
 .ga-bar a { color: var(--text-secondary); text-decoration: none; }
@@ -2941,6 +3103,13 @@ dialog.cmdk {
 @media (max-width: 720px) {
   .ga-bar .ga-page { display: none; }
 }
+/* On a phone the project name would truncate to a letter or two: the controls
+   take the whole strip. */
+@media (max-width: 480px) {
+  .ga-bar .ga-who { display: none; }
+}
+/* Docked, it lines up with the host chrome above it: same page gutter. */
+:host([data-docked]) .ga-bar { position: relative; inset: auto; z-index: auto; padding: 0 var(--gutter); }
 
 /* ----------------------------------------------------------------- stage */
 
@@ -2952,8 +3121,12 @@ dialog.cmdk {
   position: fixed;
   inset: 0;
   z-index: 2147482000;
+  pointer-events: none;
 }
-.ga-hit { position: absolute; inset: 0; cursor: crosshair; }
+.ga-hit { position: absolute; inset: 0; cursor: crosshair; pointer-events: auto; }
+/* A docked bar is in the page's own stacking, under the stage, so the hit
+   layer starts at the bar's foot: the bar stays reachable in every mode. */
+:host([data-docked]) .ga-hit { top: var(--ga-under); }
 .ga-stage[data-tool="pen"] .ga-hit { cursor: cell; }
 .ga-stage[data-text] .ga-hit { cursor: text; }
 /* A gap chip is a target, and the hit layer is the only thing the pointer ever
@@ -3076,11 +3249,15 @@ dialog.cmdk {
 .ga-hint {
   position: fixed;
   pointer-events: none;
-  top: calc(var(--h-2) + var(--sp-3));
+  top: calc(var(--ga-under) + var(--sp-3));
   left: 50%;
   transform: translateX(-50%);
-  padding: 0 var(--sp-3);
-  height: var(--h-2);
+  /* One line wherever it fits: a centred box shrinks to half the viewport
+     and would wrap a long hint over its own border. */
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--sp-4));
+  padding: 2px var(--sp-3);
+  min-height: var(--h-2);
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -3215,7 +3392,7 @@ dialog.cmdk {
 
 .ga-side {
   position: fixed;
-  top: var(--h-2);
+  top: var(--ga-under);
   right: 0;
   bottom: 0;
   z-index: 2147482500;
