@@ -166,7 +166,11 @@ export function SiteShell({ children }: { children: ReactNode }) {
         {phoneTable && <span className="top-game" ref={setTopGame} />}
       </header>
 
-      <div className="g-shell shell">
+      {/* g-design 1.10 opens the sheet on the shell itself (.g-shell[data-nav-open],
+          child selectors, so a shell in a shell opens only its own); the flag on .site
+          above is for this site's own rules. Without this one the phone menu never
+          slid in (2026-12-15 to 19). */}
+      <div className="g-shell shell" data-nav-open={open ? '' : undefined}>
         <aside id="site-nav" inert={shut}>
           <div className="side-in">
             <nav aria-label="Sections">

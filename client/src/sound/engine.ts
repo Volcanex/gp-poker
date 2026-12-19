@@ -32,17 +32,64 @@ export function isUnlocked(): boolean {
   return unlocked;
 }
 
+/* iPhone Safari plays Web Audio through the ringer switch only when the page
+   asks for a playback session; without it a phone on silent hears nothing. */
+function askForPlayback(): void {
+  const session = typeof navigator !== 'undefined'
+    ? (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    : undefined;
+  if (!session || session.type === 'playback') return;
+  try {
+    session.type = 'playback';
+  } catch {
+    // an older browser with a read-only session: the switch decides, as before
+  }
+}
+
+/* The first gesture (app.tsx) is not always one a phone lets start audio:
+   iPhone Safari refuses a resume from pointerdown and wants the end of a tap.
+   So until the context is really running, every tap, click or key tries again,
+   and a context the phone suspends later (a call, the app sent to the
+   background) is reopened the same way. */
+const GESTURES = ['touchend', 'click', 'keydown'] as const;
+let retrying: (() => void) | null = null;
+
+function retryOnGestures(): void {
+  if (retrying || typeof window === 'undefined') return;
+  const again = () => { void unlock(); };
+  for (const g of GESTURES) window.addEventListener(g, again, { capture: true, passive: true });
+  retrying = () => {
+    for (const g of GESTURES) window.removeEventListener(g, again, { capture: true });
+    retrying = null;
+  };
+}
+
+let watching = false;
+
 export async function unlock(): Promise<void> {
   const audio = getContext();
   if (!audio) return;
-  if (audio.state === 'suspended') {
+  askForPlayback();
+  if (!watching) {
+    watching = true;
+    audio.addEventListener?.('statechange', () => {
+      unlocked = audio.state === 'running';
+      if (unlocked) retrying?.();
+      else retryOnGestures();
+    });
+  }
+  if (audio.state !== 'running') {
+    // resume() outside a gesture the phone accepts can hang, so the retry is
+    // armed before waiting on it rather than after.
+    retryOnGestures();
     try {
       await audio.resume();
     } catch {
       return;
     }
   }
-  unlocked = true;
+  unlocked = audio.state === 'running';
+  if (unlocked) retrying?.();
 }
 
 function decodeBase64(dataUri: string): ArrayBuffer {
