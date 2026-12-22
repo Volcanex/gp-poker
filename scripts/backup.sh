@@ -7,7 +7,7 @@ set -euo pipefail
 
 repo=/home/gabriel/gp-poker
 dest=/home/gabriel/backups/opentable
-keep=3
+keep=1
 archive=${OPENTABLE_ARCHIVE:-r2:gabriel/h-archive$dest}
 rclone=(rclone --config /home/gabriel/.config/rclone/rclone.conf --s3-no-check-bucket)
 
